@@ -434,7 +434,7 @@ const PETF=[{n:'Baloo',ic:'baloo',l:'baloo',sp:'Chaton noir et blanc'},{n:'Karad
 LOG.sort((a,b)=>a.ago-b.ago);
 // ---- Données : l'historique (events), les tâches et les récompenses viennent de store.js (Supabase ou essai local).
 // Points, niveaux, cagnotte et « dernière fois » sont toujours recalculés à partir de l'historique.
-const APP_VERSION='1.3.3';
+const APP_VERSION='1.3.4';
 const D0=d=>{const z=new Date(d);z.setHours(0,0,0,0);return z.getTime()},dayAgo=at=>Math.max(0,Math.round((D0(Date.now())-D0(at))/864e5));
 const newId=()=>HTStore.uuid();
 // Tâches de départ (créées dans la base à la création de la maison), échéances réparties sur leur cycle

@@ -206,6 +206,17 @@
       if (!CLOUD) return;
       await sb.from('push_subs').delete().eq('endpoint', endpoint);
     },
+    // v1.3.2 : demande à la fonction « notify » d'envoyer une notification de test à mes téléphones ; renvoie le compte rendu
+    async pushTest() {
+      if (!CLOUD) throw new Error('cloud_only');
+      const { data, error } = await sb.functions.invoke('notify', { body: { test: true } });
+      if (error) {
+        let detail = error.message;
+        try { if (error.context && error.context.text) detail += ' — ' + (await error.context.text()).slice(0, 200); } catch (e) {}
+        throw new Error(detail);
+      }
+      return data;
+    },
     exportData() {
       const strip = o => { const { household_id, created_by, updated_by, user_id, ...r } = o; return r; };
       return { app: 'HomeTown', format: 1, schema: SCHEMA, exported_at: new Date().toISOString(),
