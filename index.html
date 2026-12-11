@@ -434,7 +434,7 @@ const PETF=[{n:'Baloo',ic:'baloo',l:'baloo',sp:'Chaton noir et blanc'},{n:'Karad
 LOG.sort((a,b)=>a.ago-b.ago);
 // ---- Données : l'historique (events), les tâches et les récompenses viennent de store.js (Supabase ou essai local).
 // Points, niveaux, cagnotte et « dernière fois » sont toujours recalculés à partir de l'historique.
-const APP_VERSION='1.3.1';
+const APP_VERSION='1.3.3';
 const D0=d=>{const z=new Date(d);z.setHours(0,0,0,0);return z.getTime()},dayAgo=at=>Math.max(0,Math.round((D0(Date.now())-D0(at))/864e5));
 const newId=()=>HTStore.uuid();
 // Tâches de départ (créées dans la base à la création de la maison), échéances réparties sur leur cycle
@@ -461,7 +461,15 @@ const HR=36e5,DAY=864e5,MRG=e=>e<=1?4*HR:12*HR;
 // ready = l'échéance est atteinte (marge comprise) : la tâche est « à faire ».
 function mkT(t,at,by){const e=t.freq,due=at+e*DAY,now=Date.now(),mg=MRG(e);
  return{id:t.id,n:t.name,e,eff:t.effort,m:t.minutes,at,due,ago:Math.max(0,(now-at)/DAY),done:!!by&&dayAgo(at)===0&&now<due-mg,ready:now>=due-mg,late:now>due+mg,by}}
-const fr=t=>Math.max(0,1-t.ago/t.e),rf=r=>r.t.length?r.t.reduce((a,t)=>a+fr(t),0)/r.t.length:1;
+// v1.3.3 : état d'une tâche (fraîcheur 0 → 1) fondé sur le RETARD et non plus sur l'âge.
+// Dans les temps : de 100 % (juste faite) à 80 % (à l'échéance) ; en retard : de 80 % à 0 % sur une durée égale à sa fréquence
+// (une quotidienne s'effondre en 1 jour, une mensuelle en 1 mois). Avant : 100 % → 0 % en ligne droite jusqu'à l'échéance.
+// État d'une pièce / humeur d'un animal : moyenne PONDÉRÉE par 1/√fréquence (quotidienne 1, hebdo 0,38, mensuelle 0,18, trimestrielle 0,1).
+// Maquette seulement : localStorage 'hometown.mq.state' = 'old' remet l'ancien calcul pour comparer.
+const OLDSTATE=!!window.HOMETOWN_NOTIF&&(()=>{try{return localStorage.getItem('hometown.mq.state')==='old'}catch(e){return false}})();
+const fr=t=>{if(OLDSTATE)return Math.max(0,1-t.ago/t.e);const q=t.ago/t.e;return q<=1?1-.2*q:Math.max(0,.8*(2-q))};
+const wt=t=>OLDSTATE?1:1/Math.sqrt(Math.max(1,t.e));
+const rf=r=>{if(!r.t.length)return 1;let s=0,w=0;r.t.forEach(t=>{const k=wt(t);s+=k*fr(t);w+=k});return s/w};
 // Points : base (minutes × effort ÷ 2) ; en avance (< 75 % de la fréquence) = prorata, mais jamais moins de la moitié de la base ;
 // à l'heure (jusqu'à échéance + marge, ou e/4 jours pour les tâches espacées) = ×1,5 ; en retard = base, sans bonus. Toujours au moins 1 pt.
 const tol=t=>Math.max(MRG(t.e),Math.floor(t.e/4)*DAY);
@@ -560,6 +568,8 @@ $('impF').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)r
   const n=HTStore.importData(o);applyState();refresh();toast(`📥 ${n.events} actions et ${n.tasks} tâches importées`)}
  catch(err){toast('⚠️ '+(err.message||'Fichier illisible'))}};
 $('me').onclick=()=>{const m=$('menu');m.style.display=m.style.display==='none'?'block':'none'};
+// v1.3.2 : le menu « Qui fait le ménage ? » se referme dès qu'on touche ailleurs
+document.addEventListener('pointerdown',e=>{const m=$('menu');if(m.style.display!=='none'&&!m.contains(e.target)&&!$('me').contains(e.target))m.style.display='none'},true);
 function setTop(){const inRoom=view==='room'||view==='pet';$('back').style.visibility=inRoom?'visible':'hidden';$('ttl').innerHTML=inRoom?esc(RN(view==='pet'?petOpen:room).n):`<span style="display:flex;align-items:center;gap:7px"><svg width="30" height="30" aria-hidden="true"><use href="#ic-logo"/></svg>HomeTown</span>`}
 function renderRoom(){const r=RN(room),f=rf(r),T=TIER(f),oldL=$('rvL'),sc=oldL&&oldL.dataset.r===room?oldL.scrollTop:0;
  let h=`<div class="card" style="display:flex;align-items:center;gap:10px;flex-shrink:0"><span style="font-size:13px;color:#a8916f;white-space:nowrap"><span style="color:${T[2]};font-weight:600">${T[0]} ${T[1]}</span></span><div class="bar" style="flex:1;height:8px"><i style="width:${Math.round(f*100)}%;background:${T[2]}"></i></div></div>`;
@@ -605,7 +615,7 @@ function showCele(){const C=$('cele');if(!CQ.length){C.style.display='none';C.in
  else $('ceOk').onclick=next}
 // ---- Demandes d'aide (v1.2) : événements 'ask' (member = qui demande, to_member = à qui, note = petit mot facultatif),
 // 'ask_ok' / 'ask_no' (réponse de l'autre) et 'ask_x' (annulée par celui qui a demandé), reliés à la demande par ref.
-// Une demande se ferme quand la tâche est cochée (par n'importe qui) ou au bout de 48 h. Une seule demande en cours par personne.
+// Une demande se ferme quand la tâche est cochée (par n'importe qui) ou au bout de 48 h. v1.3.2 : plusieurs demandes possibles à la fois (une par tâche).
 // Bonus d'entraide : celle ou celui à qui on a demandé gagne 25 % de points en plus en cochant la tâche.
 let ASKS=[];const ASK_TTL=48*HR,ASK_BONUS=1.25;
 const other=u=>Object.keys(U).find(k=>k!==u)||u;
@@ -653,8 +663,7 @@ function askAct(a,d){HTStore.addEvent({kind:d==='ok'?'ask_ok':d==='no'?'ask_no':
  const s=seenGet();s.a['in:'+a.id]=1;seenSave();applyState();refresh();
  toast(d==='ok'?`💪 C'est noté, merci !`:d==='no'?'Réponse envoyée':'Demande annulée')}
 // Demander de l'aide : simple confirmation, la tâche bien en évidence
-function askConfirm(r,i){const t=r.t[i],to=other(cur),mine=myAsk(cur);
- if(mine){toast(`Une demande est déjà en cours (${mine.tn}) : annule-la d'abord`);return}
+function askConfirm(r,i){const t=r.t[i],to=other(cur);if(askFor(t.id))return;
  pop({ic:hbig('idle'),t:`Demander de l'aide à ${U[to].n} ?`,h:aTask(r,t.n),no:'Annuler',ok:'Demander',
   go:()=>{HTStore.addEvent({kind:'ask',member:cur,to_member:to,task_id:t.id,task_name:t.n,target:r.id,points:0});applyState();refresh();toast(`🙋 Demande envoyée à ${U[to].n}`)}})}
 // ---- Notifications (v1.3) ----
@@ -664,7 +673,7 @@ function notifGet(){let n=null;try{n=JSON.parse(localStorage.getItem(NK))}catch(
 function notifSave(n){try{localStorage.setItem(NK,JSON.stringify(n))}catch(e){}}
 // v1.3 : écran des notifications. Sur l'iPhone (app installée, en ligne) : vraie autorisation + abonnement enregistré dans Supabase
 // (table push_subs) ; la fonction « notify » envoie ensuite les notifications, même app fermée. Dans la maquette (window.HOMETOWN_NOTIF) : simulation.
-let NERR='';// dernier échec d'activation (affiché dans l'écran Notifications)
+let NERR='',NTEST='';// dernier échec d'activation / compte rendu du dernier test (affichés dans l'écran Notifications)
 const NDEMO=!!window.HOMETOWN_NOTIF,VAPID=(window.HOMETOWN_CONFIG||{}).vapidPublicKey||'';
 const u8=s=>{const p='='.repeat((4-s.length%4)%4),b=atob((s+p).replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from(b,c=>c.charCodeAt(0))};
 const standalone=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
@@ -679,6 +688,8 @@ function notifSheet(ask,again){const n=notifGet(),why=notifWhy();
   `<div class="card" style="display:flex;align-items:center;gap:10px;margin-top:12px"><span style="font-size:30px">🔔</span><div style="flex:1;min-width:0"><div style="font-weight:600">${why?'Pas disponibles ici':n.on?'Activées sur ce téléphone':'Désactivées sur ce téléphone'}</div><div style="font-size:13px;color:#a8916f">${why?esc(why):n.on?'Choisis ce que tu veux recevoir.':'Même app fermée, HomeTown te prévient.'}</div></div>${why?'':n.on?`<button class="chip" id="nOff">Couper</button>`:`<button class="pill" id="nOn">Activer</button>`}</div>`+
   NOPT.map(([k,e,t,d])=>`<div class="card" style="display:flex;align-items:center;gap:10px;${n.on&&!why?'':'opacity:.55'}"><span style="font-size:22px">${e}</span><div style="flex:1;min-width:0"><div style="font-weight:500">${t}</div><div style="font-size:12px;color:#a8916f">${d}</div></div><button class="sw${n.on&&n.p[k]?' on':''}" data-k="${k}" role="switch" aria-checked="${!!(n.on&&n.p[k])}" aria-label="${esc(t)}"${n.on&&!why?'':' disabled'}></button></div>`).join('')+
   (NERR?`<div class="card" style="font-size:13px;color:#c0392b;background:#fdecea">⚠️ Activation impossible — ${esc(NERR)}</div>`:'')+
+  // v1.3.2 : test de bout en bout (fonction notify → Apple → ce téléphone), avec le compte rendu de l'envoi
+  (n.on&&!why?`<div class="card" style="display:flex;align-items:center;gap:10px"><div style="flex:1;min-width:0;font-size:13px;color:#a8916f">Vérifier que tout fonctionne : verrouille le téléphone juste après avoir touché le bouton.</div><button class="chip" id="nTest">Envoyer un test</button></div>`+(NTEST?`<div class="card" style="font-size:13px;color:#725d42;white-space:pre-line">${esc(NTEST)}</div>`:''):'')+
   `<div style="font-size:12px;color:#b8a688;margin:6px 4px 0">Seulement sur l'app installée sur l'écran d'accueil (iPhone avec iOS 16.4 ou plus récent). Pour tout couper : Réglages de l'iPhone → Notifications → HomeTown.</div>`+
   (ask?`<div id="nAsk" style="position:absolute;inset:0;background:rgba(0,0,0,.35);border-radius:26px 26px 0 0;display:flex;align-items:center;justify-content:center"><div style="width:270px;background:rgba(250,250,250,.97);border-radius:14px;text-align:center;font-family:system-ui,sans-serif;color:#111;overflow:hidden"><div style="padding:16px 16px 12px"><div style="font-weight:600;font-size:16px;line-height:1.25">« HomeTown » souhaite vous envoyer des notifications</div><div style="font-size:13px;margin-top:6px;line-height:1.3">Les notifications peuvent inclure des alertes, des sons et des pastilles d'icônes. Vous pouvez les configurer dans Réglages.</div></div><div style="display:flex;border-top:1px solid #d6d6d6"><button id="nNo" style="flex:1;padding:11px;border:none;background:none;color:#0a7aff;font-size:16px;border-right:1px solid #d6d6d6;cursor:pointer">Refuser</button><button id="nYes" style="flex:1;padding:11px;border:none;background:none;color:#0a7aff;font-size:16px;font-weight:600;cursor:pointer">Autoriser</button></div></div></div>`:'')+`</div>`;
  $('sheet').innerHTML=fx($('sheet').innerHTML);
@@ -691,6 +702,11 @@ function notifSheet(ask,again){const n=notifGet(),why=notifWhy();
    try{const r=await navigator.serviceWorker.ready;let s=await r.pushManager.getSubscription();if(!s)s=await r.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:u8(VAPID)});
     step='Supabase';await HTStore.pushSave(s.toJSON(),n.p);n.on=true;n.ep=s.endpoint;notifSave(n);NERR='';notifSheet(false,true);toast('🔔 Notifications activées')}
    catch(e){console.error(e);NERR=`${step} : ${(e&&(e.message||e.code||e.name))||e}`;notifSheet(false,true);toast('⚠️ Activation impossible (détail dans l’écran)')}})};
+ if($('nTest'))$('nTest').onclick=async()=>{const b=$('nTest');b.disabled=true;b.textContent='Envoi…';
+  if(NDEMO){NTEST='Maquette : pas d’envoi réel.';notifSheet(false,true);return}
+  try{const r=await HTStore.pushTest();NTEST=(r&&r.ok?'✅ Envoyé ! La notification doit arriver dans quelques secondes.\n':'⚠️ Pas envoyé.\n')+((r&&r.out)||[]).join('\n')}
+  catch(e){NTEST='⚠️ La fonction notify ne répond pas : '+((e&&e.message)||e)}
+  notifSheet(false,true)};
  if($('nOff'))$('nOff').onclick=async()=>{if(!NDEMO){const s=await notifSub();if(s){await HTStore.pushDelete(s.endpoint).catch(()=>{});await s.unsubscribe().catch(()=>{})}}n.on=false;n.ep=null;notifSave(n);notifSheet(false,true);toast('Notifications coupées')};
  if(ask){$('nNo').onclick=()=>{notifSheet(false,true);toast('Notifications refusées')};$('nYes').onclick=()=>{n.on=true;notifSave(n);notifSheet(false,true);toast('🔔 Notifications activées')}}
  S.querySelectorAll('.sw').forEach(b=>b.onclick=()=>{n.p[b.dataset.k]=!n.p[b.dataset.k];notifSave(n);b.classList.toggle('on',n.p[b.dataset.k]);b.setAttribute('aria-checked',n.p[b.dataset.k]);
@@ -1126,7 +1142,10 @@ const NEWS={'1.2.0':[
  {tab:'vTsk',sel:'#vTsk .task',t:'On peut refaire une tâche',x:"Une tâche faite hier peut être recochée dès aujourd'hui, même avant son échéance : elle rapporte alors un peu moins de points."}],
  // v1.3 : les notifications
  '1.3.0':[
- {tab:'vHome',sel:'#me',t:'Les notifications arrivent',x:"Menu de votre avatar → Notifications → Activer : HomeTown vous prévient même app fermée (demande d'aide, montée de niveau, veille d'une récompense, bilan du lundi)."}]};
+ {tab:'vHome',sel:'#me',t:'Les notifications arrivent',x:"Menu de votre avatar → Notifications → Activer : HomeTown vous prévient même app fermée (demande d'aide, montée de niveau, veille d'une récompense, bilan du lundi)."}],
+ // v1.3.3 : état des pièces plus juste
+ '1.3.3':[
+ {tab:'vHome',sel:'#rl .rm[data-id="cui"]',t:'Des pièces plus justes',x:"Une tâche dans les temps compte comme faite, et les tâches de tous les jours (vaisselle, litière…) pèsent plus lourd que les grandes tâches (fenêtres, frigo). L'état des pièces et l'humeur des animaux reflètent mieux la réalité."}]};
 const vNum=v=>String(v||'0').split('.').map(Number).reduce((a,n)=>a*1000+n,0);
 // v1.2.2 : la visite cumule les nouveautés de toutes les versions manquées (ex. 1.2.0 → 1.2.2 = étapes de 1.2.1 et 1.2.2),
 // avec un seul accueil et une seule conclusion. Sans clé mais avec un historique = l'app venait de la 1.1.
